@@ -3147,6 +3147,7 @@ def register_governance_finding(payload:FindingIn,user:User=Depends(require_perm
         row=db.scalar(select(GovernanceFinding).where(GovernanceFinding.fingerprint==fingerprint))
         if row is None:
             raise
+        created=False
         row.last_seen_at=datetime.utcnow()
         db.commit()
     db.refresh(row)
