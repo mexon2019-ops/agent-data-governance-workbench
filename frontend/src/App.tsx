@@ -26,7 +26,8 @@ const nav:{id:Page;label:string;icon:any;group:string}[]=[
  {id:'tasks',label:'治理任务',icon:ListTodo,group:'运营协同'},
  {id:'analytics',label:'治理运营分析',icon:Activity,group:'运营协同'},
  {id:'task-ops',label:'任务运营看板',icon:Activity,group:'运营协同'},
- {id:'integrity',label:'审计异常管理',icon:AlertTriangle,group:'运营协同'},\n {id:'governance-scans',label:'规则扫描中心',icon:Activity,group:'运营协同'},
+ {id:'integrity',label:'审计异常管理',icon:AlertTriangle,group:'运营协同'},
+ {id:'governance-scans',label:'规则扫描中心',icon:Activity,group:'运营协同'},
  {id:'finereport',label:'报表治理',icon:FileText,group:'数据治理'},
  {id:'agent',label:'Agent 助手',icon:Bot,group:'智能应用'}
 ];
