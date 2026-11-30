@@ -3268,16 +3268,30 @@ def upsert_governance_rule(payload:GovernanceRuleIn,user:User=Depends(require_pe
 # Sprint 279-281: safe, metadata-only governance rule executor and scan entry.
 _GOV_RULE_TEMPLATES = {"asset_required_field", "classification_missing", "standard_mapping_missing", "metadata_staleness", "quality_rule_coverage"}
 
-def _governance_scan_targets(db, scope: dict):
-    tables_stmt = select(MetadataTable)
+def _validate_governance_scan_scope(scope: dict):
+    allowed_keys = {"source_id", "table_ids"}
+    unexpected = set(scope) - allowed_keys
+    if unexpected:
+        raise HTTPException(422, f"scope包含不支持的字段：{sorted(unexpected)}")
     source_id = scope.get("source_id")
     table_ids = scope.get("table_ids")
+    # bool is a subclass of int in Python; explicitly reject it for IDs.
+    if source_id is not None and (type(source_id) is not int or source_id < 1):
+        raise HTTPException(422, "source_id 必须为正整数")
+    if table_ids is not None:
+        if (not isinstance(table_ids, list) or not table_ids or len(table_ids) > 500
+                or any(type(x) is not int or x < 1 for x in table_ids)
+                or len(set(table_ids)) != len(table_ids)):
+            raise HTTPException(422, "table_ids 必须是1-500个不重复正整数的列表")
+    return source_id, table_ids
+
+
+def _governance_scan_targets(db, scope: dict):
+    source_id, table_ids = _validate_governance_scan_scope(scope)
+    tables_stmt = select(MetadataTable)
     if source_id is not None:
-        if not isinstance(source_id, int): raise HTTPException(422, "source_id 必须为整数")
         tables_stmt = tables_stmt.where(MetadataTable.source_id == source_id)
     if table_ids is not None:
-        if not isinstance(table_ids, list) or not table_ids or len(table_ids) > 500 or any(not isinstance(x,int) for x in table_ids):
-            raise HTTPException(422, "table_ids 必须是 1-500 个整数的列表")
         tables_stmt = tables_stmt.where(MetadataTable.id.in_(table_ids))
     return db.scalars(tables_stmt.order_by(MetadataTable.id)).all()
 
