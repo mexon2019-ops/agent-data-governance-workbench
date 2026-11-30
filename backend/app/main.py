@@ -3149,6 +3149,9 @@ def register_governance_finding(payload:FindingIn,user:User=Depends(require_perm
             raise
         created=False
         row.last_seen_at=datetime.utcnow()
+        # Persist an audit event for the recovered concurrent registration as
+        # the audit row from the failed transaction was rolled back as well.
+        db.add(AuditLog(request_id=str(uuid4()),actor=user.username,action="UPDATE",resource=f"governance_finding:{fingerprint}:registration_collision_recovered",http_method="POST",path="/api/v1/governance/findings/register",status_code=200))
         db.commit()
     db.refresh(row)
     return {"id":row.id,"fingerprint":row.fingerprint,"created":created,"status":row.status,"last_seen_at":row.last_seen_at}
