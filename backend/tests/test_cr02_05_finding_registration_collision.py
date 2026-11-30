@@ -40,3 +40,6 @@ def test_registration_recovers_from_fingerprint_insert_collision(monkeypatch):
         persisted = original_scalar(main.select(main.GovernanceFinding).where(main.GovernanceFinding.fingerprint == fingerprint))
         assert persisted is not None
         assert persisted.description == "seed"
+        recovered_audit = original_scalar(main.select(main.AuditLog).where(main.AuditLog.resource == f"governance_finding:{fingerprint}:registration_collision_recovered"))
+        assert recovered_audit is not None
+        assert recovered_audit.actor == "cr0205-test"
