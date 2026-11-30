@@ -3069,6 +3069,16 @@ class GovernanceFinding(Base):
     last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
+class GovernanceFindingStatusEvent(Base):
+    __tablename__ = "governance_finding_status_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    finding_id: Mapped[int] = mapped_column(ForeignKey("governance_findings.id", ondelete="CASCADE"), index=True)
+    from_status: Mapped[str] = mapped_column(String(30))
+    to_status: Mapped[str] = mapped_column(String(30))
+    actor: Mapped[str] = mapped_column(String(120), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
 class GovernanceScanRun(Base):
     __tablename__ = "governance_scan_runs"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -3149,12 +3159,23 @@ class FindingStatusIn(BaseModel):
 def update_finding_status(finding_id:int,payload:FindingStatusIn,user:User=Depends(require_permission("governance:write")),db:Session=Depends(db_session)):
     row=db.get(GovernanceFinding,finding_id)
     if row is None: raise HTTPException(404,"治理问题不存在")
-    if payload.status in ("已关闭","已确认无问题"): row.resolved_at=datetime.utcnow()
-    else: row.resolved_at=None
-    row.status=payload.status
+    previous_status=row.status
+    if previous_status != payload.status:
+        event=GovernanceFindingStatusEvent(finding_id=row.id,from_status=previous_status,to_status=payload.status,actor=user.username,note=payload.note.strip(),created_at=datetime.utcnow())
+        db.add(event)
+        if payload.status in ("已关闭","已确认无问题"): row.resolved_at=datetime.utcnow()
+        else: row.resolved_at=None
+        row.status=payload.status
     db.add(AuditLog(request_id=str(uuid4()),actor=user.username,action="UPDATE",resource=f"governance_finding:{row.fingerprint}:status",http_method="POST",path=f"/api/v1/governance/findings/{finding_id}/status",status_code=200))
     db.commit();db.refresh(row)
     return {"id":row.id,"status":row.status,"resolved_at":row.resolved_at,"note":payload.note}
+
+@app.get("/api/v1/governance/findings/{finding_id}/status-history")
+def finding_status_history(finding_id:int,_user:User=Depends(require_permission("governance:read")),db:Session=Depends(db_session)):
+    row=db.get(GovernanceFinding,finding_id)
+    if row is None: raise HTTPException(404,"治理问题不存在")
+    events=db.scalars(select(GovernanceFindingStatusEvent).where(GovernanceFindingStatusEvent.finding_id==finding_id).order_by(GovernanceFindingStatusEvent.created_at,GovernanceFindingStatusEvent.id)).all()
+    return {"finding_id":finding_id,"items":[{"id":e.id,"from_status":e.from_status,"to_status":e.to_status,"actor":e.actor,"note":e.note,"created_at":e.created_at} for e in events],"total":len(events)}
 
 @app.post("/api/v1/governance/findings/{finding_id}/create-task",status_code=201)
 def finding_create_task(finding_id:int,user:User=Depends(require_permission("governance:write")),db:Session=Depends(db_session)):
