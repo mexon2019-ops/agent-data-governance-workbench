@@ -18,7 +18,7 @@ def upgrade():
     if inspector.has_table("governance_tasks"):
         cols = {c["name"] for c in inspector.get_columns("governance_tasks")}
         if "originating_finding_id" not in cols:
-            op.add_column("governance_tasks", sa.Column("originating_finding_id", sa.Integer(), nullable=True))
+            op.add_column("governance_tasks", sa.Column("originating_finding_id", sa.Integer(), sa.ForeignKey("governance_findings.id", ondelete="SET NULL"), nullable=True))
             # SQLite and common production engines support FK constraints via
             # table rebuild or dialect-specific handling; create the unique index
             # here and use ORM's FK declaration for fresh schemas.
