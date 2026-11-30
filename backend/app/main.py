@@ -3082,6 +3082,7 @@ class GovernanceScanRun(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     message: Mapped[str] = mapped_column(Text, default="")
+    rule_snapshot_json: Mapped[str] = mapped_column(Text, default="[]")
 
 class FindingIn(BaseModel):
     source_type: str = Field(min_length=2, max_length=40)
@@ -3285,7 +3286,8 @@ def run_governance_scan(payload:dict,user:User=Depends(require_permission("gover
     if unsupported: raise HTTPException(422,f"包含不支持模板的规则：{unsupported}")
     tables=_governance_scan_targets(db,scope)
     code=f"SCAN-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(3).upper()}"
-    run=GovernanceScanRun(scan_code=code,scope_json=json.dumps(scope,ensure_ascii=False),status="运行中",started_by=user.username,started_at=datetime.utcnow())
+    rule_snapshots=[{"rule_code":r.rule_code,"version":r.version,"name":r.name,"category":r.category,"template_key":r.template_key,"description":r.description,"severity":r.severity,"config":json.loads(r.config_json or "{}"),"enabled":r.enabled} for r in rules]
+    run=GovernanceScanRun(scan_code=code,scope_json=json.dumps(scope,ensure_ascii=False),rule_snapshot_json=json.dumps(rule_snapshots,ensure_ascii=False),status="运行中",started_by=user.username,started_at=datetime.utcnow())
     db.add(run);db.flush()
     created=updated=found=0; errors=[]
     for rule in rules:
