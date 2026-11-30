@@ -21,6 +21,7 @@ from sqlalchemy import (
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.exc import IntegrityError
 from .agent_service import run_governance_agent
 from .classification_service import suggest_field_classification
 from .finereport_service import extract_sql_table_references
@@ -3136,7 +3137,19 @@ def register_governance_finding(payload:FindingIn,user:User=Depends(require_perm
             row.description=payload.description.strip();row.severity=payload.severity;row.evidence_json=json.dumps(payload.evidence,ensure_ascii=False)
             if payload.owner: row.owner=payload.owner.strip()
             if payload.owner_department: row.owner_department=payload.owner_department.strip()
-    db.add(AuditLog(request_id=str(uuid4()),actor=user.username,action="CREATE" if created else "UPDATE",resource=f"governance_finding:{fingerprint}",http_method="POST",path="/api/v1/governance/findings/register",status_code=201));db.commit();db.refresh(row)
+    db.add(AuditLog(request_id=str(uuid4()),actor=user.username,action="CREATE" if created else "UPDATE",resource=f"governance_finding:{fingerprint}",http_method="POST",path="/api/v1/governance/findings/register",status_code=201))
+    try:
+        db.commit()
+    except IntegrityError:
+        # Concurrent identical registrations may race on the unique fingerprint.
+        # Roll back and return the winner's persisted record instead of a 500.
+        db.rollback()
+        row=db.scalar(select(GovernanceFinding).where(GovernanceFinding.fingerprint==fingerprint))
+        if row is None:
+            raise
+        row.last_seen_at=datetime.utcnow()
+        db.commit()
+    db.refresh(row)
     return {"id":row.id,"fingerprint":row.fingerprint,"created":created,"status":row.status,"last_seen_at":row.last_seen_at}
 
 @app.get("/api/v1/governance/findings/summary")
