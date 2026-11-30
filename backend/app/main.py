@@ -2412,6 +2412,7 @@ class GovernanceTask(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    originating_finding_id: Mapped[int | None] = mapped_column(ForeignKey("governance_findings.id", ondelete="SET NULL"), nullable=True, unique=True)
 
 
 class GovernanceReviewEvent(Base):
@@ -3182,10 +3183,22 @@ def finding_create_task(finding_id:int,user:User=Depends(require_permission("gov
     row=db.get(GovernanceFinding,finding_id)
     if row is None: raise HTTPException(404,"治理问题不存在")
     if row.task_id: raise HTTPException(409,"该问题已关联治理任务")
-    task=GovernanceTask(task_code=f"GOV-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(3).upper()}",title=row.title,task_type="治理整改",source_type=row.source_type,source_id=row.source_ref,description=row.description,owner=row.owner,owner_department=row.owner_department,created_by=user.username,status="待处理")
-    db.add(task);db.flush();row.task_id=task.id
-    db.add(AuditLog(request_id=str(uuid4()),actor=user.username,action="CREATE",resource=f"governance_finding:{row.fingerprint}:task:{task.id}",http_method="POST",path=f"/api/v1/governance/findings/{finding_id}/create-task",status_code=201))
-    db.commit();db.refresh(task)
+    task=GovernanceTask(task_code=f"GOV-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(3).upper()}",title=row.title,task_type="治理整改",source_type=row.source_type,source_id=row.source_ref,description=row.description,owner=row.owner,owner_department=row.owner_department,created_by=user.username,status="待处理",originating_finding_id=row.id)
+    db.add(task);row.task_id=None
+    db.add(AuditLog(request_id=str(uuid4()),actor=user.username,action="CREATE",resource=f"governance_finding:{row.fingerprint}:task:create",http_method="POST",path=f"/api/v1/governance/findings/{finding_id}/create-task",status_code=201))
+    try:
+        db.flush()
+        row.task_id=task.id
+        db.commit()
+    except Exception:
+        db.rollback()
+        # The unique database constraint is the concurrency guard. A losing request
+        # rolls back its task and resolves to a conflict instead of leaving debris.
+        current=db.get(GovernanceFinding,finding_id)
+        if current and current.task_id:
+            raise HTTPException(409,"该问题已关联治理任务")
+        raise HTTPException(409,"该问题的治理任务已被并发创建")
+    db.refresh(task)
     return {"finding_id":row.id,"task_id":task.id,"task_code":task.task_code,"status":task.status}
 
 # Sprint 277-278: configurable governance rule catalog (templates; no arbitrary SQL)
