@@ -3289,22 +3289,30 @@ def run_governance_scan(payload:dict,user:User=Depends(require_permission("gover
     db.add(run);db.flush()
     created=updated=found=0; errors=[]
     for rule in rules:
+        # A nested transaction isolates each rule. Any DB error raised while executing
+        # the template or persisting its findings rolls back only this rule's work.
+        rule_created=rule_updated=rule_found=0
         try:
-            results=_execute_governance_template(db,rule,tables)
-            for source_ref,title,description,evidence in results:
-                found+=1
-                canonical=json.dumps({"source_type":"metadata_table","source_ref":source_ref,"rule_code":rule.rule_code,"title":title},sort_keys=True,separators=(",",":"))
-                fp=hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-                row=db.scalar(select(GovernanceFinding).where(GovernanceFinding.fingerprint==fp));now=datetime.utcnow()
-                if row is None:
-                    row=GovernanceFinding(fingerprint=fp,source_type="metadata_table",source_ref=source_ref,rule_code=rule.rule_code,title=title,description=description,severity=rule.severity,evidence_json=json.dumps(evidence,ensure_ascii=False),first_seen_at=now,last_seen_at=now)
-                    db.add(row);created+=1
-                else:
-                    row.last_seen_at=now
-                    if row.status not in ("已关闭","已确认无问题"):
-                        row.description=description;row.severity=rule.severity;row.evidence_json=json.dumps(evidence,ensure_ascii=False);updated+=1
+            with db.begin_nested():
+                results=_execute_governance_template(db,rule,tables)
+                for source_ref,title,description,evidence in results:
+                    rule_found+=1
+                    canonical=json.dumps({"source_type":"metadata_table","source_ref":source_ref,"rule_code":rule.rule_code,"title":title},sort_keys=True,separators=(",",":"))
+                    fp=hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+                    row=db.scalar(select(GovernanceFinding).where(GovernanceFinding.fingerprint==fp));now=datetime.utcnow()
+                    if row is None:
+                        row=GovernanceFinding(fingerprint=fp,source_type="metadata_table",source_ref=source_ref,rule_code=rule.rule_code,title=title,description=description,severity=rule.severity,evidence_json=json.dumps(evidence,ensure_ascii=False),first_seen_at=now,last_seen_at=now)
+                        db.add(row);rule_created+=1
+                    else:
+                        row.last_seen_at=now
+                        if row.status not in ("已关闭","已确认无问题"):
+                            row.description=description;row.severity=rule.severity;row.evidence_json=json.dumps(evidence,ensure_ascii=False);rule_updated+=1
+                # Flush inside the savepoint so constraint/database errors are isolated.
+                db.flush()
+            created+=rule_created;updated+=rule_updated;found+=rule_found
         except Exception as exc:
-            errors.append({"rule_code":rule.rule_code,"error":str(exc)[:500]})
+            # Keep the scan running and avoid returning raw DB details to clients.
+            errors.append({"rule_code":rule.rule_code,"error":f"规则执行失败 ({type(exc).__name__})"})
     run.issues_created=created;run.issues_updated=updated;run.issues_found=found;run.finished_at=datetime.utcnow()
     run.status="部分失败" if errors else "完成"
     run.message=json.dumps({"rules":len(rules),"tables":len(tables),"errors":errors},ensure_ascii=False)
