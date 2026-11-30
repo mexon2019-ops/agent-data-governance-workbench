@@ -3281,6 +3281,13 @@ def _governance_scan_targets(db, scope: dict):
         tables_stmt = tables_stmt.where(MetadataTable.id.in_(table_ids))
     return db.scalars(tables_stmt.order_by(MetadataTable.id)).all()
 
+def _governance_table_ref(table):
+    # Qualify names with source ID: identical schema/table names can exist
+    # across different registered databases and must not deduplicate together.
+    name=f"{table.schema_name}.{table.table_name}".strip(".")
+    return f"source:{table.source_id}:{name}"
+
+
 def _execute_governance_template(db, rule, tables):
     try: config = json.loads(rule.config_json or "{}")
     except (TypeError, json.JSONDecodeError): raise ValueError("规则配置JSON格式错误")
@@ -3288,7 +3295,7 @@ def _execute_governance_template(db, rule, tables):
     for table in tables:
         columns=db.scalars(select(MetadataColumn).where(MetadataColumn.table_id==table.id).order_by(MetadataColumn.ordinal_position)).all()
         asset=db.scalar(select(DataAsset).where(DataAsset.metadata_table_id==table.id))
-        ref=f"{table.schema_name}.{table.table_name}".strip(".")
+        ref=_governance_table_ref(table)
         base={"table_id":table.id,"source_id":table.source_id,"schema":table.schema_name,"table":table.table_name}
         key=rule.template_key
         if key=="asset_required_field":
